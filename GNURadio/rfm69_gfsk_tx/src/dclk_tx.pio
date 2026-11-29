@@ -21,7 +21,6 @@
 % c-sdk {
 #include "hardware/clocks.h"
 
-;this gets the wrap_target address then assign variable
 static inline void dclk_tx_program_init(PIO pio, uint sm, uint offset,
                                         uint dclk_pin, uint data_pin) {
     pio_sm_config c = dclk_tx_program_get_default_config(offset);

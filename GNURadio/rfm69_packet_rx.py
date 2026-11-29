@@ -41,9 +41,7 @@ from gnuradio import gr, filter, analog, digital, blocks  # noqa: F401  (analog/
 from gnuradio.filter import firdes
 from gnuradio.fft import window
 
-# ---------------------------------------------------------------------------
-# Constants. These MUST match the firmware (rfm69_gfsk_tx/include/packet.h + config.h).
-# ---------------------------------------------------------------------------
+
 RF_FREQ_HZ = 915e6          # carrier
 BITRATE = 50e3              # RF_BITRATE_BPS
 FDEV = 25e3                 # RF_FDEV_HZ

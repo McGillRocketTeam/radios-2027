@@ -1,3 +1,4 @@
 .pio/
 .vscode/
 .idea/
+/src/dclk_tx.pio.h
