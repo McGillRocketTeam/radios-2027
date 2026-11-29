@@ -67,7 +67,7 @@ static void build_packet(void) {
 
     // 3) Payload is built in a small scratch array first, so we know its length
     //    before we write the LEN byte.
-    static const char text[] = "HOPERF";      // sizeof includes the '\0' terminator
+    static const char text[] = "TEST TEST DIRAC";      // sizeof includes the '\0' terminator
     uint8_t payload[PKT_MAX_PAYLOAD];
     size_t  plen = 0;
     payload[plen++] = (uint8_t)(seq >> 8);     // sequence number, high byte first
