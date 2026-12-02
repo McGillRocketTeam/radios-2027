@@ -1,5 +1,19 @@
 # GNU Radio GFSK Transmitter (Pico Config)
 
+## Serial use (115200)
+
+The firmware boots in packet mode with TX on and sends `1010` preamble until it gets input. Type a line and press Enter to send it (30 characters per packet, longer lines are split, 128 maximum). Input is ignored for sending unless TX is on in packet mode.
+
+| Input | Action |
+|---|---|
+| any text | send it |
+| `/p` `/n` `/r` `/a` `/c` | packets, PN9, random, 1010, all zeros |
+| `/t` `/s` | transmit, standby |
+| `/d` | dump registers |
+| `/?` or empty line | status |
+
+Block diagrams for both ends: [`../PACKET_RX.md`](../PACKET_RX.md).
+
 This is the first implementation of the GNU radio and is the most basic implementation showing how the continuous transmitter works with four modes being alternating, continuous 0s, PRBS(Psuedo Random Binary Sequence) and random. The other files in the project are the files I created in the GNU Radio GUI which for this implementation are two output being the Waterfall GUI and the Gain/Frequency GUI. The one variable the GNU radio shows off rf gain as the amount of configurability this project gives us with the radios.
 
 This is a PlatformIO* project using the Arduino-Pico core (earlephilhower), which bundles
@@ -25,8 +39,8 @@ GPIO 16-19 are a specific pin group for SPI communication
 |GPIO 18|SCK|
 |GPIO 19|TX|
 |GPIO 20|Reset(active high)|
-|GPIO 21|DATA|
-|GPIO 22|DCLK|
+|GPIO 21|DCLK (radio DIO1)|
+|GPIO 22|DATA (radio DIO2)|
 Also make sure if you are using the PA and for just safety always put the PA on the chip.
 
 
@@ -158,7 +172,7 @@ The header contains:
    PC terminal  <------------------->  +-------------------- Pico 2 (RP2350) ---------------------+
    (commands,                          |                                                         |
     status)                            |  CPU (Arduino loop)                                     |
-                                       |   - picks a pattern (PN9 / random / 1010 / zeros)       |
+                                       |   - picks a pattern (packets / PN9 / random / 1010 / 0) |
                                        |   - generates 32-bit words                              |
                                        |   - keeps the PIO TX FIFO full --------+                |
                                        |   - configures the radio over SPI      |                |
@@ -179,5 +193,5 @@ The header contains:
                                                                            antenna / attenuator
                                                                                |
                                                                       SDR  ->  GNU Radio
-                                                         (LPF -> quad demod -> symbol sync -> slicer -> BER)
+                                                         (LPF -> quad demod -> DC block -> symbol sync -> slicer -> deframer)
 ```

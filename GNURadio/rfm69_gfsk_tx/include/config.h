@@ -23,6 +23,6 @@
 #define RF_TX_POWER_DBM 0 //output **ANTENNA REMINDER**
 #define RFM69_HIGH_POWER 1   
 
-//Starting in PRBS
+//Boot in packet mode: constant preamble, serial lines become packets
 #define BOOT_PATTERN    'p'
 #define BOOT_TX_ON      1    

@@ -2,10 +2,11 @@
 """
 rfm69_packet_rx.py - MVP GNU Radio receiver for the Pico/RFM69 'p' packet mode.
 
-What the transmitter sends (see rfm69_gfsk_tx/include/packet.h):
+What the transmitter sends (see rfm69_gfsk_tx/include/packet.h): 1010 idle all
+the time, and a packet whenever a line of text arrives on the Pico's serial port.
 
-    ...1010 idle... | AA AA AA AA | 1A CF FC 1D | LEN | SEQ_HI SEQ_LO "HOPERF" | CRC_HI CRC_LO | ...1010...
-                      preamble      sync word         payload (LEN bytes)        CRC16 over LEN+payload
+    ...1010 idle... | AA AA AA AA | 1A CF FC 1D | LEN | SEQ_HI SEQ_LO text... | CRC_HI CRC_LO | ...1010...
+                      preamble      sync word         payload (LEN bytes)       CRC16 over LEN+payload
 
     GFSK, 915 MHz, 50 kbps, Fdev 25 kHz (h = 1), BT 0.5, MSB first.
     Bit 1 = Fc + Fdev, bit 0 = Fc - Fdev.
@@ -229,9 +230,11 @@ class Rfm69Demod(gr.hier_block2):
         self.fm = analog.quadrature_demod_cf(fs / (2 * np.pi * FDEV))
 
         # 3) Remove the frequency offset (shows up as a constant on top of +/-1).
-        #    Length 1000 samples = 100 bits = 2 ms average. Long enough not to
-        #    follow the data, short enough to settle in idle before each packet.
-        self.dcb = filter.dc_blocker_ff(1000, True)
+        #    Length 4000 samples = 400 bits = 8 ms average. It has to be longer than
+        #    a packet (~350 bits max), or it follows the data: text has unequal
+        #    numbers of 1s and 0s (spaces, '@', '~'), which shifts the slicer
+        #    threshold and causes CRC failures. 100 bits was too short for typed text.
+        self.dcb = filter.dc_blocker_ff(4000, True)
 
         # 4) Clock recovery. Gardner works on the signal at 2 samples per bit
         #    internally and needs no decisions, and the 1010 idle gives it a
@@ -264,8 +267,7 @@ class Rfm69Demod(gr.hier_block2):
 # waterfall, a scope of the demodulated signal, and a packet status line.
 # ---------------------------------------------------------------------------
 def run_gui():
-    from PyQt5 import Qt
-    import sip
+    from PyQt5 import Qt, sip
     from gnuradio import qtgui
     import osmosdr
 
@@ -316,8 +318,8 @@ def run_gui():
             wf_sink.set_intensity_range(-140, 10)
             layout.addWidget(sip.wrapinstance(wf_sink.qwidget(), Qt.QWidget))
 
-            # Scope of the FM-demodulated signal at 500 ksps. 2000 samples = 4 ms,
-            # a whole packet (~3.2 ms). Idle looks like a fast square-ish wave;
+            # Scope of the FM-demodulated signal at 500 ksps. 2000 samples = 4 ms;
+            # a packet lasts up to ~7 ms. Idle looks like a fast square-ish wave;
             # a packet shows up as an irregular stretch. Free-running, so press
             # pause (middle mouse menu) to freeze one.
             scope = qtgui.time_sink_f(2000, samp_rate / 4, "FM demod (after DC block)", 1, None)

@@ -1,21 +1,17 @@
-#include <Arduino.h>      
-#include <string.h>       
+#include <string.h>
 #include "packet.h"
 
-//two stats IDLE for constant 0xAA and sending for the packet every second
-enum class PktState : uint8_t {
-    IDLE,      
-    SENDING
-};
-
-static PktState state = PktState::IDLE;
-
-//index setups used later
+//the packet currently going out; empty (pos == len) means we are idling on 0xAA
 static uint8_t pkt_buf[PKT_PREAMBLE_BYTES + 4 + 1 + PKT_MAX_PAYLOAD + 2 + 3];
-static size_t  pkt_len = 0;  
-static size_t  pkt_pos = 0;   
+static size_t  pkt_len = 0;
+static size_t  pkt_pos = 0;
 
-static absolute_time_t next_packet_at;   // when the next packet should start
+//the serial line waiting to be sent, consumed PKT_MAX_TEXT bytes per packet
+static char   line[PKT_MAX_LINE];
+static size_t line_len = 0;
+static size_t line_pos = 0;
+
+static uint32_t gap = PKT_GAP_WORDS;     // idle words still owed before the next packet
 static uint16_t seq = 0;                 // increments once per packet
 static uint32_t sent = 0;                // packets started since boot
 
@@ -34,7 +30,7 @@ static uint16_t crc16_ccitt(const uint8_t *data, size_t n) {
 }
 
 
-static void build_packet(void) {
+static void build_packet(const char *text, size_t text_len) {
     size_t i = 0;
     for (int k = 0; k < PKT_PREAMBLE_BYTES; k++) pkt_buf[i++] = 0xAA; //start with preamble
 
@@ -44,26 +40,18 @@ static void build_packet(void) {
     pkt_buf[i++] = (uint8_t)(PKT_SYNC_WORD >> 8);
     pkt_buf[i++] = (uint8_t)(PKT_SYNC_WORD);
 
-    static const char text[] = "TEST TEST DIRAC";      // sizeof includes the '\0' terminator
-    uint8_t payload[PKT_MAX_PAYLOAD];
-    size_t  plen = 0;
-    payload[plen++] = (uint8_t)(seq >> 8);     // sequence number, high byte first
-    payload[plen++] = (uint8_t)(seq);
-    memcpy(&payload[plen], text, sizeof(text) - 1);   // copy the text without its '\0'
-    plen += sizeof(text) - 1;
-
-    
     size_t crc_start = i;                       // CRC covers LEN + PAYLOAD
-    pkt_buf[i++] = (uint8_t)plen; //add seq number
-    memcpy(&pkt_buf[i], payload, plen); //place payload in packet
-    i += plen; //add payload length to index
-
+    pkt_buf[i++] = (uint8_t)(2 + text_len);     // LEN
+    pkt_buf[i++] = (uint8_t)(seq >> 8);         // sequence number, high byte first
+    pkt_buf[i++] = (uint8_t)(seq);
+    memcpy(&pkt_buf[i], text, text_len);        // place text in packet
+    i += text_len;
 
     uint16_t crc = crc16_ccitt(&pkt_buf[crc_start], i - crc_start); //add crc after payload
-    pkt_buf[i++] = (uint8_t)(crc >> 8); 
+    pkt_buf[i++] = (uint8_t)(crc >> 8);
     pkt_buf[i++] = (uint8_t)(crc);
 
-    while (i % 4) pkt_buf[i++] = 0xAA; //more scramble
+    while (i % 4) pkt_buf[i++] = 0xAA; //pad to a whole word
 
     pkt_len = i;
     pkt_pos = 0;
@@ -73,36 +61,41 @@ static void build_packet(void) {
 
 
 void packet_reset(void) {
-    state = PktState::IDLE;
     pkt_pos = pkt_len = 0;
-    next_packet_at = make_timeout_time_ms(PKT_INTERVAL_MS);
+    line_pos = line_len = 0;
+    gap = PKT_GAP_WORDS;
 }
 
-uint32_t packet_next_word(void) { //state machine
-    switch (state) {
-    case PktState::IDLE:
-        if (!time_reached(next_packet_at)) {
-            return PKT_IDLE_WORD;              //return scramble
-        }
-        //if time is reaching then packet should be sent, update time and let it fallthrough sm
-        next_packet_at = delayed_by_ms(next_packet_at, PKT_INTERVAL_MS);
-        build_packet();
-        state = PktState::SENDING; 
-        [[fallthrough]];// Fall through so this call already returns the first packet word.
+bool packet_send(const char *text, size_t len) {
+    if (len == 0 || len > PKT_MAX_LINE || packet_busy()) return false;
+    memcpy(line, text, len);
+    line_len = len;
+    line_pos = 0;
+    return true;
+}
 
-    case PktState::SENDING: {
-        // Pack 4 bytes into one word, first byte in the top 8 bits, because the
-        // PIO shifts out MSB first.
-        uint32_t w = ((uint32_t)pkt_buf[pkt_pos]     << 24) |
-                     ((uint32_t)pkt_buf[pkt_pos + 1] << 16) |
-                     ((uint32_t)pkt_buf[pkt_pos + 2] << 8)  |
-                     ((uint32_t)pkt_buf[pkt_pos + 3]);
-        pkt_pos += 4;
-        if (pkt_pos >= pkt_len) state = PktState::IDLE;   // packet finished
-        return w;
+bool packet_busy(void) { return pkt_pos < pkt_len || line_pos < line_len; }
+
+uint32_t packet_next_word(void) { //state machine
+    if (pkt_pos >= pkt_len) {                       // IDLE
+        if (gap > 0) { gap--; return PKT_IDLE_WORD; }
+        if (line_pos >= line_len) return PKT_IDLE_WORD;   // nothing typed: keep preambling
+
+        size_t n = line_len - line_pos;
+        if (n > PKT_MAX_TEXT) n = PKT_MAX_TEXT;
+        build_packet(&line[line_pos], n);           // and fall into SENDING
+        line_pos += n;
     }
-    }
-    return PKT_IDLE_WORD;   // not reached; keeps the compiler happy
+
+    // SENDING: pack 4 bytes into one word, first byte in the top 8 bits, because the
+    // PIO shifts out MSB first.
+    uint32_t w = ((uint32_t)pkt_buf[pkt_pos]     << 24) |
+                 ((uint32_t)pkt_buf[pkt_pos + 1] << 16) |
+                 ((uint32_t)pkt_buf[pkt_pos + 2] << 8)  |
+                 ((uint32_t)pkt_buf[pkt_pos + 3]);
+    pkt_pos += 4;
+    if (pkt_pos >= pkt_len) gap = PKT_GAP_WORDS;    // packet finished
+    return w;
 }
 
 uint16_t packet_last_seq(void) { return (uint16_t)(seq - 1); }
